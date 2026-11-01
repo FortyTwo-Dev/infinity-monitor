@@ -38,16 +38,15 @@ echo "== utilisateur système =="
 install -Dm644 systemd/sysusers.d/imonitor.conf /etc/sysusers.d/imonitor.conf
 systemd-sysusers /etc/sysusers.d/imonitor.conf
 
-echo "== udev : RAPL lisible par le groupe imonitor =="
+echo "== udev : RAPL lisible par le groupe imonitor (si le système l'autorise) =="
 install -Dm644 systemd/69-imonitor-powercap.rules /etc/udev/rules.d/69-imonitor-powercap.rules
-# Le trigger peut réinitialiser les permissions kernfs : on les applique
-# après, puis on vérifie réellement en tant qu'utilisateur imonitor.
 udevadm trigger --subsystem-match=powercap --action=add || true
-chgrp -R imonitor /sys/class/powercap/ && chmod -R g+rX /sys/class/powercap/
 if runuser -u imonitor -- test -r /sys/class/powercap/intel-rapl:0/energy_uj 2>/dev/null; then
-  echo "RAPL accessible au daemon : puissance CPU collectée"
+  echo "RAPL accessible : puissance CPU collectée"
 else
-  echo "avertissement : RAPL reste inaccessible, collecte sans puissance CPU (normalisation par charge)" >&2
+  echo "RAPL inaccessible (SELinux enforcing ou noyau restrictif) :"
+  echo "  collecte sans puissance CPU, normalisation CPU par la charge."
+  echo "  La puissance GPU reste collectée ; le reste du fonctionnement est identique."
 fi
 
 echo "== service systemd =="

@@ -83,11 +83,15 @@ sudo usermod -aG imonitor $USER   # puis reconnexion
 
 Deux sources selon le matériel :
 
-- **RAPL** (`/sys/class/powercap`), via la règle udev ci-dessus : précis,
+- **RAPL** (`/sys/class/powercap`), via la règle udev fournie : précis,
   mais fichier verrouillé par défaut (canal auxiliaire de consommation).
-- **Dégradation** : sans RAPL, imonitor collecte quand même températures,
-  ventilateurs et charge, et l'analyse utilisera la charge comme
-  normalisateur. La puissance GPU (amdgpu) est, elle, toujours lisible.
+  Sur les systèmes **SELinux enforcing** (Fedora...), la modification des
+  permissions sysfs peut être refusée ou réinitialisée : dans ce cas le
+  daemon fonctionne en mode dégradé, sans puissance CPU — la normalisation
+  CPU se fait alors par la charge (loadavg).
+- **Dégradation assumée** : sans RAPL, imonitor collecte quand même
+  températures, ventilateurs et charge. La puissance GPU (amdgpu) est,
+  elle, toujours lisible.
 
 ## Protocole de baseline (machine jamais entretenue)
 

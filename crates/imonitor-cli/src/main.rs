@@ -199,6 +199,12 @@ fn run_sensors() -> Result<(), Box<dyn std::error::Error>> {
             d.role.unwrap_or("-")
         );
     }
+    if !defs.iter().any(|d| d.chip == "rapl") {
+        println!();
+        println!("note : RAPL illisible depuis cet utilisateur — la puissance CPU ne sera pas");
+        println!("collectée ; le CPU sera normalisé par la charge (loadavg).");
+        println!("Voir README, section « Mesure de la puissance CPU ».");
+    }
     Ok(())
 }
 
