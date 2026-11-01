@@ -533,6 +533,41 @@ mod tests {
         assert!((r.rows[0].delta - 1.0).abs() < 1e-6);
     }
 
+    /// La bucketisation mensuelle fusionne par incréments : plusieurs
+    /// passages ne comptent jamais deux fois le même échantillon.
+    #[test]
+    fn monthly_fusion_incrementale() {
+        let db = tmp_db("inc");
+        let store = Store::open(&db).unwrap();
+        let defs = vec![
+            def("gpu", "junction", Kind::Temp, Some("gpu_junction")),
+            def("gpu", "PPT", Kind::Power, Some("gpu_power")),
+        ];
+        let ids = store.register(&defs).unwrap();
+
+        let mi = 2026 * 12;
+        let base = month_start(mi) + 15 * 86400;
+        for i in 0..10 {
+            store
+                .insert_sample(base + i * 60, &[(0, 40.0), (1, 10.0)], &ids)
+                .unwrap();
+        }
+
+        update_monthly(&store, base + 300).unwrap(); // 5 premiers échantillons
+        update_monthly(&store, base + 1200).unwrap(); // les suivants
+        update_monthly(&store, base + 5000).unwrap(); // ne double rien
+
+        let n: i64 = store
+            .conn
+            .query_row(
+                "SELECT n FROM monthly WHERE sensor_id = ?1 AND month = ?2",
+                params![ids[0], mi],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 10, "10 échantillons comptés une seule fois");
+    }
+
     #[test]
     fn fallback_charge_sans_rapl() {
         let db = tmp_db("loadnorm");

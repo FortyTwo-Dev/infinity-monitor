@@ -87,7 +87,7 @@ function renderStatus(s) {
 function renderReport(reports) {
   const el = document.getElementById("report");
   if (!reports.length) {
-    el.innerHTML = '<p class="dim">pas encore de données mensuelles — premier rapport après ~1 mois de collecte.</p>';
+    el.innerHTML = '<p class="dim">pas encore assez de recul — le premier rapport compare deux mois complets (~2 mois de collecte).</p>';
     return;
   }
   let html = "";

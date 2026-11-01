@@ -276,8 +276,8 @@ fn run_report(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
         if pairs.is_empty() {
             println!("aucune paire capteur/normalisateur disponible sur cette machine");
         } else {
-            println!("{} paire(s) capteur/normalisateur suivie(s), mais pas encore de données mensuelles :", pairs.len());
-            println!("le premier rapport apparaît après ~1 mois de collecte + 1 compactage.");
+            println!("{} paire(s) capteur/normalisateur suivie(s), mais pas assez de recul pour un rapport :", pairs.len());
+            println!("il faut deux mois complets de collecte (le premier rapport compare mois-1 vs mois-2).");
         }
         return Ok(());
     }
@@ -313,7 +313,7 @@ fn run_report(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
     if !any_rows {
         println!("pas encore assez de données mensuelles : le premier rapport");
-        println!("apparaît après ~1 mois de collecte + 1 compactage.");
+        println!("compare deux mois complets, soit ~2 mois de collecte.");
     }
     Ok(())
 }

@@ -302,11 +302,13 @@ impl Store {
         Ok(out)
     }
 
-    /// Vrai s'il faut compacter : jamais fait, ou fait il y a plus de 20 h.
+    /// Vrai s'il faut compacter : jamais fait, ou fait il y a plus de 6 h.
+    /// Cadence courte : le palier 2 doit rester à jour pour que le dernier
+    /// mois complet du rapport soit intégralement traité.
     pub fn should_compact(&self, now: i64) -> Result<bool> {
         Ok(match self.get_meta("last_compact")? {
             None => true,
-            Some(v) => now - v.parse::<i64>().unwrap_or(0) > 20 * 3600,
+            Some(v) => now - v.parse::<i64>().unwrap_or(0) > 6 * 3600,
         })
     }
 
@@ -316,9 +318,11 @@ impl Store {
     pub fn compact(&self, keep_days: u64, now: i64) -> Result<CompactionStats> {
         let cutoff = align_hour(now - keep_days as i64 * 86400);
 
-        // Palier 2 d'abord : la bucketisation mensuelle a besoin du brut
-        // (jointure temp x normalisateur), avant la purge.
-        crate::analysis::update_monthly(self, cutoff)?;
+        // Palier 2 : bucketisation mensuelle du brut, jusqu'à maintenant,
+        // par fusion incrémentale (watermark + upsert somme) — indépendant
+        // de la purge. Si on ne traitait que la fenêtre purgée, le
+        // « dernier mois complet » du rapport ne serait jamais complet.
+        crate::analysis::update_monthly(self, now)?;
 
         // Purge des agrégats existants de la fenêtre pour rester idempotent.
         self.conn
@@ -428,8 +432,8 @@ mod tests {
         let store = Store::open(&db).unwrap();
         assert!(store.should_compact(1000).unwrap());
         store.set_meta("last_compact", "1000").unwrap();
-        assert!(!store.should_compact(1000 + 19 * 3600).unwrap());
-        assert!(store.should_compact(1000 + 21 * 3600).unwrap());
+        assert!(!store.should_compact(1000 + 5 * 3600).unwrap());
+        assert!(store.should_compact(1000 + 7 * 3600).unwrap());
         assert_eq!(
             store.get_meta("last_compact").unwrap().as_deref(),
             Some("1000")
