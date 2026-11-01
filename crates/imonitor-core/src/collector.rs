@@ -170,7 +170,36 @@ impl Collector {
                         });
                     }
                 }
-                _ => {}
+                _ => {
+                    // Chips génériques (asusec, nct6775, acpitz...) :
+                    // températures et ventilateurs avec rôles par libellé.
+                    // Sauter les capteurs sans intérêt thermique.
+                    if name.starts_with("iwlwifi") || name.starts_with("hidpp") {
+                        continue;
+                    }
+                    for (_idx, path, label) in enumerate_inputs(&hwm, "temp", "_input") {
+                        let role = generic_temp_role(&label);
+                        defs.push(SensorDef {
+                            chip: name.clone(),
+                            unit: unit.clone(),
+                            label,
+                            kind: Kind::Temp,
+                            role,
+                            path,
+                        });
+                    }
+                    for (_idx, path, label) in enumerate_inputs(&hwm, "fan", "_input") {
+                        let role = generic_fan_role(&label);
+                        defs.push(SensorDef {
+                            chip: name.clone(),
+                            unit: unit.clone(),
+                            label,
+                            kind: Kind::Fan,
+                            role,
+                            path,
+                        });
+                    }
+                }
             }
         }
 
@@ -354,6 +383,41 @@ fn temp_role(chip: &str, label: &str) -> Option<&'static str> {
     }
 }
 
+/// Rôle générique pour un capteur de température de chip inconnu
+/// (EC de carte mère, Super-IO), à partir de son libellé.
+fn generic_temp_role(label: &str) -> Option<&'static str> {
+    let l = label.to_lowercase();
+    if l.contains("cpu") {
+        Some("board_cpu_temp")
+    } else if l.contains("chipset") {
+        Some("chipset_temp")
+    } else if l.contains("vrm") {
+        Some("vrm_temp")
+    } else if l.contains("board") || l.contains("system") || l.contains("sys") {
+        Some("board_temp")
+    } else {
+        None
+    }
+}
+
+/// Rôle générique pour un ventilateur de chip inconnu. La pompe d'un AIO
+/// est le signal de santé clé — elle est testée en premier.
+fn generic_fan_role(label: &str) -> Option<&'static str> {
+    let l = label.to_lowercase();
+    if l.contains("pump") || l.contains("aio") {
+        Some("pump")
+    } else if l.contains("cpu") {
+        Some("cpu_fan")
+    } else if l.contains("rad") {
+        Some("radiator_fan")
+    } else if l.contains("cha") || l.contains("chassis") || l.contains("case") || l.contains("sys")
+    {
+        Some("case_fan")
+    } else {
+        None
+    }
+}
+
 /// RAPL : cumul d'énergie du package CPU, lisible uniquement par root.
 /// Renvoie le chemin si accessible.
 fn discover_rapl() -> Option<PathBuf> {
@@ -380,6 +444,20 @@ mod tests {
         assert_eq!(temp_role("coretemp", "Package id 0"), Some("cpu_package"));
         assert_eq!(temp_role("coretemp", "Core 0"), Some("cpu_core"));
         assert_eq!(temp_role("nvme", "Composite"), None);
+    }
+
+    #[test]
+    fn roles_generiques() {
+        assert_eq!(generic_temp_role("CPU"), Some("board_cpu_temp"));
+        assert_eq!(generic_temp_role("Motherboard"), Some("board_temp"));
+        assert_eq!(generic_temp_role("Chipset"), Some("chipset_temp"));
+        assert_eq!(generic_temp_role("VRM"), Some("vrm_temp"));
+        assert_eq!(generic_temp_role("Package id 0"), None);
+        assert_eq!(generic_fan_role("CPU_FAN"), Some("cpu_fan"));
+        assert_eq!(generic_fan_role("Pump"), Some("pump"));
+        assert_eq!(generic_fan_role("AIO pump"), Some("pump"));
+        assert_eq!(generic_fan_role("CHA_FAN1"), Some("case_fan"));
+        assert_eq!(generic_fan_role("fan2"), None);
     }
 
     #[test]
