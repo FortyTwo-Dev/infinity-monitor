@@ -110,8 +110,11 @@ Une machine de 5 ans n'a plus de point de référence sain. Le protocole :
 - [x] Alertes scriptables : `imonitor alert [--threshold N]`, exit code 2
       au-delà du seuil (5 °C / 300 RPM par défaut), fenêtres de même saison
       uniquement.
-- [ ] `checkup` : test de charge standardisé (ventilos 100 %), échantillons
-      « dorés » comparables entre eux.
+- [x] `checkup` : test de charge standardisé. Burn CPU intégré (toutes
+      threads) ou charge externe via `--cmd` (ex. bench GPU). Échantillonnage
+      fin, plateau (dernière minute) enregistré dans une table dédiée,
+      comparaison automatique avec le checkup précédent du même type.
+      Pour la base du service : `sudo -u imonitor imonitor checkup ...`.
 - [ ] Événements de throttling.
 - [ ] `serve` : API JSON locale + interface web, couche mince sur la lib.
 - [ ] Backend DuckDB en lecture (via `sqlite_scanner`) si l'analyse l'exige.

@@ -21,6 +21,8 @@ pub enum Error {
     Sqlite(#[from] rusqlite::Error),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -68,6 +70,16 @@ CREATE TABLE IF NOT EXISTS monthly (
     n         INTEGER NOT NULL,
     PRIMARY KEY (sensor_id, norm_id, month, bucket)
 ) WITHOUT ROWID;
+-- Points de mesure standardisés (checkups) : test de charge volontaire,
+-- jamais compactés — ce sont les échantillons « dorés » du protocole
+-- avant/après entretien.
+CREATE TABLE IF NOT EXISTS checkups (
+    id         INTEGER PRIMARY KEY,
+    ts         INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    duration_s INTEGER NOT NULL,
+    result     TEXT NOT NULL
+);
 PRAGMA user_version = 2;
 ";
 
@@ -217,6 +229,28 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    /// Enregistre un point de mesure standardisé (checkup).
+    pub fn insert_checkup(&self, ts: i64, kind: &str, duration_s: u64, result: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO checkups (ts, kind, duration_s, result) VALUES (?1, ?2, ?3, ?4)",
+            params![ts, kind, duration_s, result],
+        )?;
+        Ok(())
+    }
+
+    /// Dernier checkup du même type avant `before_ts`.
+    pub fn last_checkup(&self, kind: &str, before_ts: i64) -> Result<Option<(i64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, result FROM checkups
+             WHERE kind = ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![kind, before_ts])?;
+        Ok(match rows.next()? {
+            Some(r) => Some((r.get(0)?, r.get(1)?)),
+            None => None,
+        })
     }
 
     /// Vrai s'il faut compacter : jamais fait, ou fait il y a plus de 20 h.

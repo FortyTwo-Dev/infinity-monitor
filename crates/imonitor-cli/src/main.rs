@@ -65,6 +65,18 @@ enum Cmd {
         #[arg(long)]
         threshold: Option<f64>,
     },
+    /// Test de charge standardisé : point de mesure « doré » avant/après entretien
+    Checkup {
+        /// Durée du test en secondes
+        #[arg(long, default_value_t = 240)]
+        duration: u64,
+        /// Intervalle d'échantillonnage en secondes
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
+        /// Charge externe via sh -c (ex. bench GPU) au lieu du burn CPU intégré
+        #[arg(long)]
+        cmd: Option<String>,
+    },
     /// Compacte le palier 0 vers les agrégats horaires
     Compact {
         /// Jours de conservation du brut (palier 0)
@@ -90,6 +102,7 @@ fn main() {
         Cmd::Sensors => run_sensors(),
         Cmd::Report => run_report(&db),
         Cmd::Alert { threshold } => run_alert(&db, threshold),
+        Cmd::Checkup { duration, interval, cmd } => run_checkup(&db, duration, interval, cmd),
         Cmd::Compact { raw_days } => run_compact(&db, raw_days),
     };
 
@@ -306,6 +319,103 @@ fn run_alert(db: &Path, threshold: Option<f64>) -> Result<(), Box<dyn std::error
         println!("{} alerte(s) — entretien à envisager (nettoyage, pâte thermique)", violations.len());
         std::process::exit(2);
     }
+}
+
+/// Checkup : charge standardisée, mesure du plateau, comparaison avec le
+/// checkup précédent du même type — le protocole avant/après entretien.
+#[allow(clippy::too_many_arguments)]
+fn run_checkup(
+    db: &Path,
+    duration: u64,
+    interval: u64,
+    cmd: Option<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let duration = duration.clamp(5, 3600);
+    let interval = interval.clamp(1, 60);
+
+    let store = match Store::open(db) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("erreur : {e}");
+            eprintln!("la base n'est pas accessible en écriture ; pour celle du service :");
+            eprintln!("  sudo -u imonitor /usr/local/bin/imonitor checkup --db {}", db.display());
+            return Err(e.into());
+        }
+    };
+    let mut coll = collector::Collector::discover()?;
+    let defs = coll.defs().to_vec();
+    let ids = store.register(coll.defs())?;
+
+    let kind = match &cmd {
+        Some(c) => format!("cmd:{c}"),
+        None => "cpu-burn".to_string(),
+    };
+    if cmd.is_none() {
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        println!("charge CPU ({threads} threads) pendant {duration} s — Ctrl+C pour annuler");
+    } else {
+        println!("charge externe `sh -c {}` (max {duration} s) — Ctrl+C pour annuler", cmd.as_deref().unwrap_or(""));
+    }
+
+    let cfg = imonitor_core::checkup::CheckupConfig {
+        kind: kind.clone(),
+        duration_s: duration,
+        interval_s: interval,
+        cmd: cmd.clone(),
+    };
+    let result = imonitor_core::checkup::run(&store, &mut coll, &ids, &cfg, &|elapsed, vals| {
+        let parts: Vec<String> = vals
+            .iter()
+            .map(|(i, v)| format!("{}={:.1}", defs[*i].label, v))
+            .collect();
+        print!("\r  [{elapsed:4} s] {}   ", parts.join("  "));
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    })?;
+    println!();
+
+    let unit_of = |s: &imonitor_core::checkup::CheckupSensor| {
+        imonitor_core::collector::Kind::from_str(&s.kind)
+            .map(|k| k.unit_label())
+            .unwrap_or("")
+    };
+    println!("checkup terminé ({kind}, {} s) — plateau = moyenne sur la dernière minute :", result.duration_s);
+    for s in &result.sensors {
+        println!(
+            "  {:<10} {:<12} plateau {:>7.1}{}  max {:>7.1}{}  fin {:>7.1}{}",
+            s.role.clone().unwrap_or_else(|| s.kind.clone()),
+            s.label,
+            s.avg_plateau, unit_of(s),
+            s.max, unit_of(s),
+            s.end, unit_of(s),
+        );
+    }
+
+    if let Some(prev) = imonitor_core::checkup::previous(&store, &kind, result.ts)? {
+        println!();
+        println!("comparaison avec le checkup précédent ({}) :", age_str(now(), prev.ts));
+        for s in &result.sensors {
+            if let Some(p) = prev
+                .sensors
+                .iter()
+                .find(|p| p.unit == s.unit && p.label == s.label)
+            {
+                let d = s.avg_plateau - p.avg_plateau;
+                println!(
+                    "  {:<10} {:>7.1} → {:>7.1}{}  ({d:+.1}{})",
+                    s.label,
+                    p.avg_plateau,
+                    s.avg_plateau,
+                    unit_of(s),
+                    unit_of(s),
+                );
+            }
+        }
+        println!("un écart positif durable sur le plateau = entretien à envisager (poussière, pâte).");
+    } else {
+        println!("premier checkup de ce type : il servira de référence pour les suivants.");
+    }
+    Ok(())
 }
 
 fn run_compact(db: &Path, raw_days: u64) -> Result<(), Box<dyn std::error::Error>> {
