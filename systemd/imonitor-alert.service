@@ -1,0 +1,15 @@
+[Unit]
+Description=imonitor - vérification des seuils de dérive thermique
+# Exit code 2 = seuil dépassé : le service apparaît « failed » dans
+# le journal, ce qui EST le signal d'alerte (intentionnel).
+
+[Service]
+Type=oneshot
+User=imonitor
+Group=imonitor
+ExecStart=/usr/local/bin/imonitor alert --db /var/lib/imonitor/imonitor.db
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+NoNewPrivileges=true
+CapabilityBoundingSet=

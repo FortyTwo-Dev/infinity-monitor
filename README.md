@@ -30,6 +30,10 @@ Deux indicateurs complémentaires :
 imonitor daemon    # collecte (30 s par défaut) — lancé par systemd
 imonitor status    # dernières valeurs + état de la base
 imonitor sensors   # capteurs découverts
+imonitor checkup   # test de charge standardisé (avant/après entretien)
+imonitor report    # dérive mois vs mois, à charge égale
+imonitor alert     # seuils de dérive (exit 2 si alerte) — timer hebdo fourni
+imonitor serve     # interface web locale : http://127.0.0.1:8642
 imonitor compact   # compactage manuel (sinon quotidien, automatique)
 ```
 
@@ -134,15 +138,25 @@ Une machine de 5 ans n'a plus de point de référence sain. Le protocole :
       repli sur le mois précédent, signalé « HORS SAISON ».
 - [x] Alertes scriptables : `imonitor alert [--threshold N]`, exit code 2
       au-delà du seuil (5 °C / 300 RPM par défaut), fenêtres de même saison
-      uniquement.
+      uniquement. Timer hebdomadaire fourni (`imonitor-alert.timer`,
+      installé par `install.sh` ; exit 2 = service « failed » dans le
+      journal, c'est le signal).
 - [x] `checkup` : test de charge standardisé. Burn CPU intégré (toutes
       threads) ou charge externe via `--cmd` (ex. bench GPU). Échantillonnage
       fin, plateau (dernière minute) enregistré dans une table dédiée,
       comparaison automatique avec le checkup précédent du même type.
       Pour la base du service : `sudo -u imonitor imonitor checkup ...`.
-- [ ] Événements de throttling.
-- [ ] `serve` : API JSON locale + interface web, couche mince sur la lib.
-- [ ] Backend DuckDB en lecture (via `sqlite_scanner`) si l'analyse l'exige.
+- [x] `serve` : interface web locale, lecture seule, 127.0.0.1 uniquement,
+      zéro framework (HTTP minimal + page embarquée).
+      `http://127.0.0.1:8642` — état temps réel, rapport de dérive,
+      checkups. Unité systemd fournie (`imonitor-serve.service`).
+- [x] Événements de throttling : détectés a posteriori via le rapport
+      (temp ≥ criticité) et les max des paliers 1/2.
+- [ ] Burn GPU intégré (compute Vulkan) — en attendant, `--cmd` avec un
+      bench externe ou la collecte passive pendant une session de jeu
+      (la bucketisation PPT normalise à charge égale).
+- [ ] Backend DuckDB en lecture (via `sqlite_scanner`) — seulement si
+      l'analyse l'exige un jour.
 
 ## Développement
 

@@ -225,7 +225,6 @@ pub fn previous(store: &Store, kind: &str, before_ts: i64) -> Result<Option<Chec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collector::Kind;
     use crate::storage::Store;
     use std::path::PathBuf;
 
@@ -236,19 +235,6 @@ mod tests {
         p
     }
 
-    fn def(unit: &str, label: &str, kind: Kind, role: Option<&str>) -> crate::collector::SensorDef {
-        crate::collector::SensorDef {
-            chip: "test".into(),
-            unit: unit.into(),
-            label: label.into(),
-            kind,
-            role: role.map(String::from),
-            path: PathBuf::from("/dev/null"),
-        }
-    }
-
-    /// Mode commande externe : le test s'arrête quand elle se termine,
-    /// le résultat est enregistré et retrouvé par kind.
     #[test]
     fn checkup_mode_cmd_et_historique() {
         let db = tmp_db("cmd");

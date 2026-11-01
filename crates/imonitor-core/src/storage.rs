@@ -91,7 +91,7 @@ pub struct CompactionStats {
 }
 
 /// Une ligne "dernière valeur" pour `status`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct LatestRow {
     pub unit: String,
     pub chip: String,
@@ -251,6 +251,20 @@ impl Store {
             Some(r) => Some((r.get(0)?, r.get(1)?)),
             None => None,
         })
+    }
+
+    /// Checkups les plus récents (pour l'interface web).
+    pub fn list_checkups(&self, limit: u64) -> Result<Vec<(i64, String, u64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, kind, duration_s, result FROM checkups
+             ORDER BY ts DESC LIMIT ?1",
+        )?;
+        let mut rows = stmt.query(params![limit])?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            out.push((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+        }
+        Ok(out)
     }
 
     /// Vrai s'il faut compacter : jamais fait, ou fait il y a plus de 20 h.

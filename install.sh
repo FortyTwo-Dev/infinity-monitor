@@ -60,6 +60,14 @@ systemctl daemon-reload
 systemctl enable imonitor
 systemctl restart imonitor
 
+echo "== interface web locale + alerte hebdomadaire =="
+install -Dm644 systemd/imonitor-serve.service /etc/systemd/system/imonitor-serve.service
+install -Dm644 systemd/imonitor-alert.service /etc/systemd/system/imonitor-alert.service
+install -Dm644 systemd/imonitor-alert.timer /etc/systemd/system/imonitor-alert.timer
+systemctl daemon-reload
+systemctl enable --now imonitor-serve
+systemctl enable --now imonitor-alert.timer
+
 echo "== accès à la base pour $SUDO_USER =="
 usermod -aG imonitor "$SUDO_USER"
 

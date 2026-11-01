@@ -1,0 +1,29 @@
+[Unit]
+Description=imonitor - interface web locale (lecture seule)
+After=imonitor.service
+
+[Service]
+User=imonitor
+Group=imonitor
+ExecStart=/usr/local/bin/imonitor serve --db /var/lib/imonitor/imonitor.db
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+# Lecture seule de la base ; écoute 127.0.0.1 uniquement (aucune
+# exposition réseau). Durcissement identique au daemon.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

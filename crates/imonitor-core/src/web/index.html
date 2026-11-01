@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>imonitor</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem auto; max-width: 920px;
+         background: #101214; color: #d8dcd8; padding: 0 1rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1rem; margin: 0 0 .75rem; color: #8fc9b0; }
+  .dim { color: #7a807a; font-size: .85rem; }
+  section { background: #171a1c; border: 1px solid #24282a; border-radius: 8px;
+            padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { padding: .3rem .5rem; text-align: left; border-bottom: 1px solid #24282a;
+           font-variant-numeric: tabular-nums; font-size: .92rem; }
+  th { color: #9aa; font-weight: 500; }
+  .bad { color: #e07a6a; } .good { color: #7cc98f; }
+  .warn { color: #d8b25a; }
+  table.pair { margin-bottom: 1.25rem; }
+  .pair-title { font-weight: 600; margin: .75rem 0 .25rem; }
+</style>
+</head>
+<body>
+<h1>imonitor</h1>
+<div class="dim" id="meta">chargement…</div>
+
+<section>
+  <h2>État actuel</h2>
+  <div id="latest"></div>
+</section>
+
+<section>
+  <h2>Rapport de dérive — mois vs mois, à charge égale</h2>
+  <div id="report"></div>
+</section>
+
+<section>
+  <h2>Checkups (points de mesure standardisés)</h2>
+  <div id="checkups"></div>
+</section>
+
+<script>
+const UNITS = { temp: "°C", fan: "RPM", power: "W", load: "" };
+
+function fmt(v) { return v == null ? "—" : String(Math.round(v * 10) / 10); }
+function unit(kind) { return UNITS[kind] || ""; }
+
+function age(ts, now) {
+  const d = Math.max(0, now - ts);
+  if (d < 60) return `il y a ${d} s`;
+  if (d < 3600) return `il y a ${Math.floor(d / 60)} min`;
+  if (d < 86400) return `il y a ${Math.floor(d / 3600)} h`;
+  return `il y a ${Math.floor(d / 86400)} j`;
+}
+function bytes(b) {
+  if (b < 1024) return b + " o";
+  if (b < 1048576) return (b / 1024).toFixed(1) + " KiB";
+  return (b / 1048576).toFixed(1) + " MiB";
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(path + " → " + r.status);
+  return r.json();
+}
+
+function renderStatus(s) {
+  document.getElementById("meta").textContent =
+    `${s.samples} échantillons · base ${bytes(s.db_size_bytes)} · ${age(s.oldest_ts ?? s.now, s.now)}`;
+  if (!s.latest || !s.latest.length) {
+    document.getElementById("latest").innerHTML = '<p class="dim">aucune donnée</p>';
+    return;
+  }
+  let html = "<table><tr><th>capteur</th><th>chip</th><th>label</th><th></th><th>valeur</th><th>âge</th></tr>";
+  for (const r of s.latest) {
+    const tag = r.role || r.kind;
+    html += `<tr><td>${esc(tag)}</td><td>${esc(r.chip)}</td><td>${esc(r.label)}</td>` +
+            `<td>${esc(r.unit ?? "")}</td>` +
+            `<td>${fmt(r.value)} ${unit(r.kind)}</td><td class="dim">${age(r.ts, s.now)}</td></tr>`;
+  }
+  document.getElementById("latest").innerHTML = html + "</table>";
+}
+
+function renderReport(reports) {
+  const el = document.getElementById("report");
+  if (!reports.length) {
+    el.innerHTML = '<p class="dim">pas encore de données mensuelles — premier rapport après ~1 mois de collecte.</p>';
+    return;
+  }
+  let html = "";
+  let any = false;
+  for (const p of reports) {
+    if (!p.rows.length) continue;
+    any = true;
+    const season = p.season_safe
+      ? "même saison"
+      : '<span class="warn">HORS SAISON — pas encore 12 mois de recul</span>';
+    html += `<div class="pair-title">${esc(p.target_label)} (${esc(p.target_chip)}) — normalisé par ${esc(p.norm_label)}</div>`;
+    html += `<div class="dim">${p.month_a} vs ${p.month_b} (${season})</div>`;
+    html += "<table class='pair'><tr><th>charge</th><th>" + p.month_b + "</th><th>" + p.month_a +
+            "</th><th>dérive</th><th>n</th></tr>";
+    for (const r of p.rows) {
+      const cls = r.delta > 0 ? "bad" : "good";
+      html += `<tr><td>${esc(r.label)}</td><td>${fmt(r.avg_b)}</td><td>${fmt(r.avg_a)}` +
+              ` ${esc(p.target_unit.trim())}</td>` +
+              `<td class="${cls}">${r.delta >= 0 ? "+" : ""}${fmt(r.delta)}</td>` +
+              `<td class="dim">${r.n_a}/${r.n_b}</td></tr>`;
+    }
+    html += "</table>";
+  }
+  el.innerHTML = any ? html : '<p class="dim">rapports présents mais sans fenêtre comparable pour l\'instant.</p>';
+}
+
+function renderCheckups(list) {
+  const el = document.getElementById("checkups");
+  if (!list.length) {
+    el.innerHTML = '<p class="dim">aucun checkup enregistré — lance <code>imonitor checkup</code>.</p>';
+    return;
+  }
+  let html = "";
+  for (const c of list) {
+    const d = new Date(c.ts * 1000);
+    html += `<div class="pair-title">${esc(c.kind)} — ${d.toLocaleString()} (${c.duration_s} s)</div>`;
+    html += "<table class='pair'><tr><th>capteur</th><th>label</th><th>plateau</th><th>max</th></tr>";
+    for (const s of c.sensors) {
+      const u = unit(s.kind);
+      html += `<tr><td>${esc(s.role || s.kind)}</td><td>${esc(s.label)}</td>` +
+              `<td>${fmt(s.avg_plateau)} ${u}</td><td>${fmt(s.max)} ${u}</td></tr>`;
+    }
+    html += "</table>";
+  }
+  el.innerHTML = html;
+}
+
+async function refresh() {
+  try { renderStatus(await api("/api/status")); } catch (e) {
+    document.getElementById("meta").textContent = "erreur : " + e;
+  }
+}
+refresh();
+setInterval(refresh, 30000);
+api("/api/report").then(renderReport).catch(e => {
+  document.getElementById("report").innerHTML = '<p class="dim">' + esc(String(e)) + '</p>';
+});
+api("/api/checkups").then(renderCheckups).catch(e => {
+  document.getElementById("checkups").innerHTML = '<p class="dim">' + esc(String(e)) + '</p>';
+});
+</script>
+</body>
+</html>

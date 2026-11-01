@@ -82,6 +82,12 @@ enum Cmd {
         #[arg(long)]
         cmd: Option<String>,
     },
+    /// Interface web locale en lecture seule (http://127.0.0.1:8642)
+    Serve {
+        /// Port d'écoute (127.0.0.1 uniquement)
+        #[arg(long, default_value_t = 8642)]
+        port: u16,
+    },
     /// Compacte le palier 0 vers les agrégats horaires
     Compact {
         /// Jours de conservation du brut (palier 0)
@@ -115,6 +121,7 @@ fn main() {
         Cmd::Report => run_report(&db),
         Cmd::Alert { threshold } => run_alert(&db, threshold),
         Cmd::Checkup { duration, interval, cmd } => run_checkup(&db, &cfg, duration, interval, cmd),
+        Cmd::Serve { port } => run_serve(&db, port),
         Cmd::Compact { raw_days } => run_compact(&db, raw_days),
     };
 
@@ -440,6 +447,18 @@ fn run_checkup(
     } else {
         println!("premier checkup de ce type : il servira de référence pour les suivants.");
     }
+    Ok(())
+}
+
+/// Interface web locale : lecture seule, 127.0.0.1 uniquement.
+fn run_serve(db: &Path, port: u16) -> Result<(), Box<dyn std::error::Error>> {
+    if !db.exists() {
+        println!("base absente : {}", db.display());
+        println!("lance d'abord `imonitor daemon` (ou installe l'unité systemd)");
+        return Ok(());
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    imonitor_core::web::serve(db, addr)?;
     Ok(())
 }
 
