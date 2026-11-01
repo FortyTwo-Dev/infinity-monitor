@@ -1,0 +1,35 @@
+[Unit]
+Description=imonitor - surveillance thermique longue durée
+After=multi-user.target
+
+[Service]
+# Utilisateur système dédié, créé par systemd/sysusers.d/imonitor.conf.
+# Aucun privilège root : le daemon ne lit que sysfs et /proc, et n'écrit
+# que dans sa base. RAPL n'est lisible qu'avec la règle udev fournie ;
+# sinon la collecte dégrade proprement (normalisation par loadavg).
+User=imonitor
+Group=imonitor
+UMask=0002
+StateDirectory=imonitor
+StateDirectoryMode=0775
+ExecStart=/usr/local/bin/imonitor daemon --db /var/lib/imonitor/imonitor.db
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+# Durcissement : lecture sysfs/proc seule, écriture limitée à la base.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,227 @@
+//! CLI et daemon d'imonitor.
+//!
+//! Le daemon tourne au premier plan (géré par systemd) : il échantillonne
+//! tous les capteurs, écrit dans SQLite et compacte le palier 0 une fois
+//! par jour. Les autres sous-commandes lisent la même base en WAL.
+
+use clap::{Parser, Subcommand};
+use imonitor_core::collector::{self, Kind};
+use imonitor_core::storage::Store;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+/// Base par défaut : système si root (RAPL lisible), sinon utilisateur.
+fn default_db() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    if home == "/root" {
+        PathBuf::from("/var/lib/imonitor/imonitor.db")
+    } else {
+        PathBuf::from(home).join(".local/share/imonitor/imonitor.db")
+    }
+}
+
+#[derive(Parser)]
+#[command(
+    name = "imonitor",
+    version,
+    about = "Surveillance thermique longue durée : détecte quand il est temps de nettoyer la machine ou de refaire la pâte thermique."
+)]
+struct Cli {
+    /// Chemin de la base SQLite
+    #[arg(long, global = true)]
+    db: Option<PathBuf>,
+
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Lance le daemon de collecte (à lancer via l'unité systemd)
+    Daemon {
+        /// Intervalle d'échantillonnage en secondes
+        #[arg(long, default_value_t = 30)]
+        interval: u64,
+        /// Jours de conservation du brut (palier 0)
+        #[arg(long, default_value_t = 30)]
+        raw_days: u64,
+    },
+    /// Affiche les dernières valeurs et l'état de la base
+    Status,
+    /// Liste les capteurs découverts
+    Sensors,
+    /// Compacte le palier 0 vers les agrégats horaires
+    Compact {
+        /// Jours de conservation du brut (palier 0)
+        #[arg(long, default_value_t = 30)]
+        raw_days: u64,
+    },
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    let db = cli.db.unwrap_or_else(default_db);
+
+    let result = match cli.cmd {
+        Cmd::Daemon { interval, raw_days } => run_daemon(&db, interval, raw_days),
+        Cmd::Status => run_status(&db),
+        Cmd::Sensors => run_sensors(),
+        Cmd::Compact { raw_days } => run_compact(&db, raw_days),
+    };
+
+    if let Err(e) = result {
+        eprintln!("erreur: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run_daemon(db: &Path, interval: u64, raw_days: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let interval = interval.max(5);
+    let mut coll = collector::Collector::discover()?;
+    let store = Store::open(db)?;
+    let ids = store.register(coll.defs())?;
+
+    tracing::info!(
+        db = %db.display(),
+        capteurs = ids.len(),
+        interval = interval,
+        "daemon imonitor démarré"
+    );
+    for d in coll.defs() {
+        tracing::info!(
+            chip = %d.chip,
+            unit = %d.unit,
+            label = %d.label,
+            role = ?d.role,
+            "capteur actif"
+        );
+    }
+
+    loop {
+        let ts = now();
+        let (readings, errors) = coll.read_all(ts);
+        let tuples: Vec<(usize, f64)> = readings.iter().map(|r| (r.idx, r.value)).collect();
+        store.insert_sample(ts, &tuples, &ids)?;
+
+        for e in &errors {
+            tracing::warn!("capteur illisible: {e}");
+        }
+
+        if store.should_compact(ts)? {
+            match store.compact(raw_days, ts) {
+                Ok(s) => tracing::info!(
+                    purgés = s.deleted_samples,
+                    agrégats = s.aggregated_rows,
+                    "compactage effectué"
+                ),
+                Err(e) => tracing::error!("compactage échoué: {e}"),
+            }
+        }
+
+        std::thread::sleep(Duration::from_secs(interval));
+    }
+}
+
+fn run_status(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if !db.exists() {
+        println!("base absente : {}", db.display());
+        println!("lance d'abord `imonitor daemon` (ou installe l'unité systemd)");
+        return Ok(());
+    }
+    let store = Store::open(db)?;
+
+    let rows = store.latest()?;
+    let n = now();
+    println!("dernières valeurs :");
+    for r in &rows {
+        let tag = r.role.clone().unwrap_or_else(|| r.kind.clone());
+        let unit = Kind::from_str(&r.kind)
+            .map(|k| k.unit_label())
+            .unwrap_or("");
+        println!(
+            "  {:<12} {:<14} {:<10} {:>7.1} {:<3} {}",
+            tag,
+            r.chip,
+            r.label,
+            r.value,
+            unit,
+            age_str(n, r.ts)
+        );
+    }
+
+    let (count, oldest) = store.sample_stats()?;
+    let size = store.db_size()?;
+    println!();
+    println!("base           : {}", db.display());
+    println!("taille         : {}", bytes_str(size));
+    println!("échantillons   : {count}");
+    if let Some(o) = oldest {
+        println!("plus ancien     : {}", age_str(n, o));
+    }
+    Ok(())
+}
+
+fn run_sensors() -> Result<(), Box<dyn std::error::Error>> {
+    let coll = collector::Collector::discover()?;
+    let defs = coll.defs();
+    println!("{} capteur(s) découvert(s) :", defs.len());
+    for d in defs {
+        println!(
+            "  {:<6} {:<14} {:<14} {:<10} {}",
+            d.kind.as_str(),
+            d.chip,
+            d.unit,
+            d.label,
+            d.role.unwrap_or("-")
+        );
+    }
+    Ok(())
+}
+
+fn run_compact(db: &Path, raw_days: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let store = Store::open(db)?;
+    let stats = store.compact(raw_days, now())?;
+    println!(
+        "compactage : {} échantillons purgés, {} agrégats horaires",
+        stats.deleted_samples, stats.aggregated_rows
+    );
+    println!("taille de la base : {}", bytes_str(store.db_size()?));
+    Ok(())
+}
+
+fn age_str(now: i64, ts: i64) -> String {
+    let d = (now - ts).max(0);
+    if d < 60 {
+        format!("il y a {d} s")
+    } else if d < 3600 {
+        format!("il y a {} min", d / 60)
+    } else if d < 86400 {
+        format!("il y a {} h", d / 3600)
+    } else {
+        format!("il y a {} j", d / 86400)
+    }
+}
+
+fn bytes_str(b: u64) -> String {
+    if b < 1024 {
+        format!("{b} o")
+    } else if b < 1024 * 1024 {
+        format!("{:.1} KiB", b as f64 / 1024.0)
+    } else {
+        format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0))
+    }
+}

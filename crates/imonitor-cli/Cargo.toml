@@ -1,0 +1,16 @@
+[package]
+name = "imonitor-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI et daemon d'imonitor, surveillance thermique longue durée"
+
+[[bin]]
+name = "imonitor"
+path = "src/main.rs"
+
+[dependencies]
+imonitor-core = { path = "../imonitor-core" }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

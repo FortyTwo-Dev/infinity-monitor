@@ -1,0 +1,11 @@
+[package]
+name = "imonitor-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cœur d'imonitor : collecte sysfs, stockage SQLite à paliers, analyse thermique"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

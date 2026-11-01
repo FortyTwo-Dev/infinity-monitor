@@ -1,0 +1,11 @@
+# Donne au groupe `imonitor` (créé par sysusers.d/imonitor.conf) la lecture
+# des compteurs d'énergie RAPL (/sys/class/powercap), pour que le daemon
+# mesure la puissance CPU sans tourner en root.
+#
+# Seul le compte du daemon a accès : les autres utilisateurs locaux ne
+# peuvent toujours pas lire ces compteurs. (Le mode 0400 d'origine est
+# délibéré : les compteurs d'énergie sont un canal auxiliaire connu,
+# utilisé dans des attaques par analyse de consommation sur AES. Si tu
+# supprimes cette règle, imonitor continue de fonctionner sans puissance
+# CPU — dégradation propre, normalisation par la charge.)
+SUBSYSTEM=="powercap", ACTION=="add", RUN+="/bin/sh -c 'chgrp -R imonitor /sys/class/powercap/ && chmod -R g+rX /sys/class/powercap/'"
