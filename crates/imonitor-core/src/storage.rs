@@ -56,7 +56,19 @@ CREATE TABLE IF NOT EXISTS hourly (
     n         INTEGER NOT NULL,
     PRIMARY KEY (sensor_id, hour_ts)
 ) WITHOUT ROWID;
-PRAGMA user_version = 1;
+-- Palier 2 : stats mensuelles bucketisées par tranche du normalisateur
+-- (puissance ou charge) — la structure de corrélation pour le rapport.
+CREATE TABLE IF NOT EXISTS monthly (
+    sensor_id INTEGER NOT NULL,
+    norm_id   INTEGER NOT NULL,
+    month     INTEGER NOT NULL,
+    bucket    INTEGER NOT NULL,
+    vsum      REAL    NOT NULL,
+    vmax      REAL    NOT NULL,
+    n         INTEGER NOT NULL,
+    PRIMARY KEY (sensor_id, norm_id, month, bucket)
+) WITHOUT ROWID;
+PRAGMA user_version = 2;
 ";
 
 /// Statistiques d'un compactage.
@@ -202,10 +214,15 @@ impl Store {
         })
     }
 
-    /// Compactage : agrège le palier 0 vers le palier 1 puis purge le brut
-    /// antérieur à `keep_days`, et rend l'espace au disque. Idempotent.
+    /// Compactage : agrège le palier 0 vers les paliers 1 et 2 puis purge
+    /// le brut antérieur à `keep_days`, et rend l'espace au disque.
+    /// Idempotent.
     pub fn compact(&self, keep_days: u64, now: i64) -> Result<CompactionStats> {
         let cutoff = align_hour(now - keep_days as i64 * 86400);
+
+        // Palier 2 d'abord : la bucketisation mensuelle a besoin du brut
+        // (jointure temp x normalisateur), avant la purge.
+        crate::analysis::update_monthly(self, cutoff)?;
 
         // Purge des agrégats existants de la fenêtre pour rester idempotent.
         self.conn

@@ -57,6 +57,8 @@ enum Cmd {
     Status,
     /// Liste les capteurs découverts
     Sensors,
+    /// Rapport de dérive : dernier mois complet vs même mois l'an dernier, à charge égale
+    Report,
     /// Compacte le palier 0 vers les agrégats horaires
     Compact {
         /// Jours de conservation du brut (palier 0)
@@ -80,6 +82,7 @@ fn main() {
         Cmd::Daemon { interval, raw_days } => run_daemon(&db, interval, raw_days),
         Cmd::Status => run_status(&db),
         Cmd::Sensors => run_sensors(),
+        Cmd::Report => run_report(&db),
         Cmd::Compact { raw_days } => run_compact(&db, raw_days),
     };
 
@@ -188,6 +191,62 @@ fn run_sensors() -> Result<(), Box<dyn std::error::Error>> {
             d.label,
             d.role.unwrap_or("-")
         );
+    }
+    Ok(())
+}
+
+fn run_report(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if !db.exists() {
+        println!("base absente : {}", db.display());
+        println!("lance d'abord `imonitor daemon` (ou installe l'unité systemd)");
+        return Ok(());
+    }
+    let store = Store::open(db)?;
+    let reports = imonitor_core::analysis::report(&store, now())?;
+
+    if reports.is_empty() {
+        let pairs = imonitor_core::analysis::pairs(&store)?;
+        if pairs.is_empty() {
+            println!("aucune paire capteur/normalisateur disponible sur cette machine");
+        } else {
+            println!("{} paire(s) capteur/normalisateur suivie(s), mais pas encore de données mensuelles :", pairs.len());
+            println!("le premier rapport apparaît après ~1 mois de collecte + 1 compactage.");
+        }
+        return Ok(());
+    }
+
+    let mut any_rows = false;
+    for p in &reports {
+        if p.rows.is_empty() {
+            continue;
+        }
+        any_rows = true;
+        println!("{} ({}) — normalisé par {} :", p.target_label, p.target_chip, p.norm_label);
+        let season = if p.season_safe {
+            "même saison"
+        } else {
+            "HORS SAISON : pas encore 12 mois de recul"
+        };
+        println!("  {} vs {} ({})", p.month_a, p.month_b, season);
+        for r in &p.rows {
+            println!(
+                "    {:<10} {:>7.1} → {:>7.1} {}  ({:+.1}{})  n={}/{}",
+                r.label,
+                r.avg_b,
+                r.avg_a,
+                p.target_unit.trim(),
+                r.delta,
+                p.target_unit.trim(),
+                r.n_a,
+                r.n_b
+            );
+        }
+        println!();
+    }
+
+    if !any_rows {
+        println!("pas encore assez de données mensuelles : le premier rapport");
+        println!("apparaît après ~1 mois de collecte + 1 compactage.");
     }
     Ok(())
 }

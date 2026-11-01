@@ -39,7 +39,7 @@ imonitor compact   # compactage manuel (sinon quotidien, automatique)
 |---|---|---|---|
 | 0 | Brut à la résolution de collecte | 30 jours | ~15 Mo constants |
 | 1 | Agrégats horaires (min/avg/max) | indéfini | ~4 Mo/an |
-| 2 | (prévu) stats mensuelles bucketisées par tranche de puissance | pour toujours | ~0,3 Mo/an |
+| 2 | Stats mensuelles bucketisées par tranche de puissance | pour toujours | ~0,3 Mo/an |
 
 La purge du palier 0 rend l'espace au disque (`auto_vacuum INCREMENTAL`),
 et le daemon affiche sa propre volumétrie.
@@ -89,8 +89,10 @@ Une machine de 5 ans n'a plus de point de référence sain. Le protocole :
 
 ## Feuille de route
 
-- [ ] `report` : comparaison période vs période à charge égale (palier 2
-      bucketisé), alertes de tendance.
+- [x] `report` : comparaison du dernier mois complet au même mois l'an
+      dernier, à charge égale (palier 2 bucketisé). Sans 12 mois de recul :
+      repli sur le mois précédent, signalé « HORS SAISON ».
+- [ ] Alertes scriptables : exit code non nul au-delà d'un seuil de dérive.
 - [ ] `checkup` : test de charge standardisé (ventilos 100 %), échantillons
       « dorés » comparables entre eux.
 - [ ] Événements de throttling.
