@@ -59,6 +59,12 @@ enum Cmd {
     Sensors,
     /// Rapport de dérive : dernier mois complet vs même mois l'an dernier, à charge égale
     Report,
+    /// Vérifie les seuils de dérive ; exit code 2 si alerte (scriptable)
+    Alert {
+        /// Seuil de dérive (défaut : 5 °C / 300 RPM selon le capteur)
+        #[arg(long)]
+        threshold: Option<f64>,
+    },
     /// Compacte le palier 0 vers les agrégats horaires
     Compact {
         /// Jours de conservation du brut (palier 0)
@@ -83,6 +89,7 @@ fn main() {
         Cmd::Status => run_status(&db),
         Cmd::Sensors => run_sensors(),
         Cmd::Report => run_report(&db),
+        Cmd::Alert { threshold } => run_alert(&db, threshold),
         Cmd::Compact { raw_days } => run_compact(&db, raw_days),
     };
 
@@ -249,6 +256,50 @@ fn run_report(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
         println!("apparaît après ~1 mois de collecte + 1 compactage.");
     }
     Ok(())
+}
+
+/// Alertes : uniquement sur les comparaisons de même saison (sinon trop de
+/// faux positifs estivaux). Exit code 2 si au moins un seuil est dépassé.
+fn run_alert(db: &Path, threshold: Option<f64>) -> Result<(), Box<dyn std::error::Error>> {
+    if !db.exists() {
+        println!("base absente : {}", db.display());
+        std::process::exit(1);
+    }
+    let store = Store::open(db)?;
+    let reports = imonitor_core::analysis::report(&store, now())?;
+
+    let mut violations = Vec::new();
+    for p in &reports {
+        if !p.season_safe {
+            continue;
+        }
+        let th = threshold.unwrap_or_else(|| imonitor_core::analysis::threshold_for(&p.target_unit));
+        for r in &p.rows {
+            if r.delta >= th {
+                violations.push(format!(
+                    "{} ({}) à {} : {:+.1}{} (seuil {th}) — n={}/{}",
+                    p.target_label,
+                    p.target_chip,
+                    r.label,
+                    r.delta,
+                    p.target_unit.trim(),
+                    r.n_a,
+                    r.n_b
+                ));
+            }
+        }
+    }
+
+    if violations.is_empty() {
+        println!("aucune alerte : dérive sous les seuils sur les fenêtres de même saison");
+        Ok(())
+    } else {
+        for v in &violations {
+            println!("ALERTE : {v}");
+        }
+        println!("{} alerte(s) — entretien à envisager (nettoyage, pâte thermique)", violations.len());
+        std::process::exit(2);
+    }
 }
 
 fn run_compact(db: &Path, raw_days: u64) -> Result<(), Box<dyn std::error::Error>> {

@@ -325,6 +325,16 @@ pub fn report(store: &Store, now: i64) -> Result<Vec<PairReport>> {
     Ok(out)
 }
 
+/// Seuil d'alerte par défaut selon l'unité du capteur mesuré (dérive
+/// jugée anormale entre deux mêmes mois, à charge égale).
+pub fn threshold_for(unit: &str) -> f64 {
+    match unit.trim() {
+        "°C" => 5.0,
+        "RPM" => 300.0,
+        _ => 20.0,
+    }
+}
+
 // --- Calendrier (UTC, algorithme civil de H. Hinnant) ---
 
 /// Indice de mois (année*12 + mois-1, UTC) d'un timestamp.
@@ -405,6 +415,13 @@ mod tests {
         assert_eq!(bucket_label(POWER_EDGES, "W", 1), "5-15 W");
         assert_eq!(bucket_label(POWER_EDGES, "W", 7), ">=150 W");
         assert_eq!(bucket_label(LOAD_EDGES, "", 1), "0.25-0.5");
+    }
+
+    #[test]
+    fn seuils_par_unite() {
+        assert_eq!(threshold_for("°C"), 5.0);
+        assert_eq!(threshold_for("RPM"), 300.0);
+        assert_eq!(threshold_for(""), 20.0);
     }
 
     #[test]

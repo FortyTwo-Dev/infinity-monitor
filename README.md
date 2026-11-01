@@ -46,7 +46,18 @@ et le daemon affiche sa propre volumétrie.
 
 ## Installation (sans root pour le daemon)
 
-Le daemon tourne sous un utilisateur système dédié, sans privilège :
+Le plus simple :
+
+```sh
+sudo ./install.sh
+```
+
+Le script compile le binaire release, l'installe dans `/usr/local/bin`, crée
+l'utilisateur système `imonitor`, installe la règle udev RAPL, active le
+service, et ajoute ton utilisateur au groupe `imonitor` (accès à la base).
+Lis le script avant de l'exécuter — il modifie le système.
+
+Installation manuelle équivalente :
 
 ```sh
 cargo install --path crates/imonitor-cli   # installe le binaire
@@ -92,7 +103,9 @@ Une machine de 5 ans n'a plus de point de référence sain. Le protocole :
 - [x] `report` : comparaison du dernier mois complet au même mois l'an
       dernier, à charge égale (palier 2 bucketisé). Sans 12 mois de recul :
       repli sur le mois précédent, signalé « HORS SAISON ».
-- [ ] Alertes scriptables : exit code non nul au-delà d'un seuil de dérive.
+- [x] Alertes scriptables : `imonitor alert [--threshold N]`, exit code 2
+      au-delà du seuil (5 °C / 300 RPM par défaut), fenêtres de même saison
+      uniquement.
 - [ ] `checkup` : test de charge standardisé (ventilos 100 %), échantillons
       « dorés » comparables entre eux.
 - [ ] Événements de throttling.
