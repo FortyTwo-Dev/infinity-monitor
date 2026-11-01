@@ -152,7 +152,7 @@ fn run_status(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
         println!("lance d'abord `imonitor daemon` (ou installe l'unité systemd)");
         return Ok(());
     }
-    let store = Store::open(db)?;
+    let store = Store::open_read_only(db)?;
 
     let rows = store.latest()?;
     let n = now();
@@ -208,7 +208,7 @@ fn run_report(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
         println!("lance d'abord `imonitor daemon` (ou installe l'unité systemd)");
         return Ok(());
     }
-    let store = Store::open(db)?;
+    let store = Store::open_read_only(db)?;
     let reports = imonitor_core::analysis::report(&store, now())?;
 
     if reports.is_empty() {
@@ -265,7 +265,7 @@ fn run_alert(db: &Path, threshold: Option<f64>) -> Result<(), Box<dyn std::error
         println!("base absente : {}", db.display());
         std::process::exit(1);
     }
-    let store = Store::open(db)?;
+    let store = Store::open_read_only(db)?;
     let reports = imonitor_core::analysis::report(&store, now())?;
 
     let mut violations = Vec::new();

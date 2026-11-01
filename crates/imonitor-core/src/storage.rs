@@ -115,6 +115,19 @@ impl Store {
         Ok(Store { conn })
     }
 
+    /// Ouverture en lecture seule, pour les commandes de consultation
+    /// (`status`, `report`, `alert`). Fonctionne sur une base WAL même sans
+    /// droits d'écriture, tant que le daemon détient le `-shm`.
+    /// Ne crée pas la base, n'applique pas le schéma.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        Ok(Store { conn })
+    }
+
     /// Enregistre (ou met à jour) les capteurs découverts et renvoie leurs
     /// ids SQLite, alignés sur l'ordre des définitions.
     pub fn register(&self, defs: &[crate::collector::SensorDef]) -> Result<Vec<i64>> {
@@ -347,5 +360,25 @@ mod tests {
         let a = store.register(&[fake_def()]).unwrap();
         let b = store.register(&[fake_def()]).unwrap();
         assert_eq!(a, b, "redécouvrir un capteur ne doit pas le dupliquer");
+    }
+
+    #[test]
+    fn ouverture_lecture_seule() {
+        let db = tmp_db("ro");
+        {
+            let store = Store::open(&db).unwrap();
+            let ids = store.register(&[fake_def()]).unwrap();
+            store.insert_sample(1000, &[(0, 42.0)], &ids).unwrap();
+        }
+        let ro = Store::open_read_only(&db).unwrap();
+        let rows = ro.latest().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 42.0);
+        // Une écriture doit être refusée sur une connexion lecture seule.
+        assert!(ro.conn.execute("DELETE FROM samples", []).is_err());
+        // Ouvrir en lecture seule une base inexistante doit échouer.
+        let mut absent = db.clone();
+        absent.set_file_name("absente.db");
+        assert!(Store::open_read_only(&absent).is_err());
     }
 }
