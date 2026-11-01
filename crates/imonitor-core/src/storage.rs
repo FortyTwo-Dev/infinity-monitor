@@ -102,6 +102,17 @@ pub struct LatestRow {
     pub value: f64,
 }
 
+/// Une ligne "maximum sur fenêtre" pour `status`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MaxRow {
+    pub unit: String,
+    pub chip: String,
+    pub label: String,
+    pub kind: String,
+    pub role: Option<String>,
+    pub max: f64,
+}
+
 pub struct Store {
     pub conn: Connection,
 }
@@ -193,6 +204,30 @@ impl Store {
                 role: r.get(4)?,
                 ts: r.get(5)?,
                 value: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Maximum de chaque capteur sur une fenêtre récente (« qu'est-ce que
+    /// ça a atteint pendant la dernière heure ? »).
+    pub fn recent_max(&self, since_ts: i64) -> Result<Vec<MaxRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.unit, s.chip, s.label, s.kind, s.role, MAX(v.value)
+             FROM sensors s
+             JOIN samples v ON v.sensor_id = s.id
+             WHERE v.ts >= ?1
+             GROUP BY s.id
+             ORDER BY s.kind, s.role, s.unit, s.label",
+        )?;
+        let rows = stmt.query_map(params![since_ts], |r| {
+            Ok(MaxRow {
+                unit: r.get(0)?,
+                chip: r.get(1)?,
+                label: r.get(2)?,
+                kind: r.get(3)?,
+                role: r.get(4)?,
+                max: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -408,6 +443,21 @@ mod tests {
         let a = store.register(&[fake_def()]).unwrap();
         let b = store.register(&[fake_def()]).unwrap();
         assert_eq!(a, b, "redécouvrir un capteur ne doit pas le dupliquer");
+    }
+
+    #[test]
+    fn recent_max_sur_fenetre() {
+        let db = tmp_db("rmax");
+        let store = Store::open(&db).unwrap();
+        let ids = store.register(&[fake_def()]).unwrap();
+        // Un échantillon récent à 40, un ancien à 90 hors fenêtre.
+        store.insert_sample(1000, &[(0, 90.0)], &ids).unwrap();
+        store.insert_sample(5000, &[(0, 40.0)], &ids).unwrap();
+        let maxes = store.recent_max(2000).unwrap();
+        assert_eq!(maxes.len(), 1);
+        assert_eq!(maxes[0].max, 40.0, "l'échantillon hors fenêtre ne compte pas");
+        let maxes = store.recent_max(0).unwrap();
+        assert_eq!(maxes[0].max, 90.0);
     }
 
     #[test]

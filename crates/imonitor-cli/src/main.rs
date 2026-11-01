@@ -194,22 +194,31 @@ fn run_status(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let store = Store::open_read_only(db)?;
+    let n = now();
 
     let rows = store.latest()?;
-    let n = now();
-    println!("dernières valeurs :");
+    let maxes = store.recent_max(n - 3600)?;
+    let max_of = |unit: &str, label: &str| -> Option<f64> {
+        maxes
+            .iter()
+            .find(|m| m.unit == unit && m.label == label)
+            .map(|m| m.max)
+    };
+    println!("dernières valeurs (max sur la dernière heure) :");
     for r in &rows {
         let tag = r.role.clone().unwrap_or_else(|| r.kind.clone());
         let unit = Kind::from_str(&r.kind)
             .map(|k| k.unit_label())
             .unwrap_or("");
+        let m = max_of(&r.unit, &r.label);
         println!(
-            "  {:<12} {:<14} {:<10} {:>7.1} {:<3} {}",
+            "  {:<12} {:<14} {:<10} {:>7.1} {:<3} max {:>7} {}",
             tag,
             r.chip,
             r.label,
             r.value,
             unit,
+            m.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into()),
             age_str(n, r.ts)
         );
     }
