@@ -15,9 +15,21 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 SUDO_USER="${SUDO_USER:-root}"
+INVOKER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
 
 echo "== build release =="
-cargo build --release --workspace
+# cargo vient souvent de rustup, installé côté utilisateur : root ne le
+# voit pas dans son PATH. On compile en tant qu'utilisateur appelant pour
+# ne pas remplir target/ de fichiers appartenant à root.
+if [[ -n "$SUDO_USER" && "$SUDO_USER" != "root" ]] && command -v runuser >/dev/null; then
+  if ! runuser -u "$SUDO_USER" -- env PATH="$INVOKER_HOME/.cargo/bin:$PATH" cargo build --release --workspace; then
+    echo "erreur : build échoué" >&2
+    exit 1
+  fi
+else
+  export PATH="$INVOKER_HOME/.cargo/bin:$PATH"
+  cargo build --release --workspace
+fi
 
 echo "== binaire =="
 install -m755 target/release/imonitor /usr/local/bin/imonitor
