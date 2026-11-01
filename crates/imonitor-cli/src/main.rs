@@ -38,6 +38,11 @@ struct Cli {
     #[arg(long, global = true)]
     db: Option<PathBuf>,
 
+    /// Chemin du fichier de configuration TOML (défaut : /etc/imonitor.toml
+    /// ou ~/.config/imonitor/imonitor.toml)
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -95,14 +100,21 @@ fn main() {
 
     let cli = Cli::parse();
     let db = cli.db.unwrap_or_else(default_db);
+    let cfg = match cli.config.as_deref() {
+        Some(p) => imonitor_core::config::Config::load(p).unwrap_or_else(|e| {
+            eprintln!("erreur : config {} : {e}", p.display());
+            std::process::exit(1);
+        }),
+        None => imonitor_core::config::Config::discover_default(),
+    };
 
     let result = match cli.cmd {
-        Cmd::Daemon { interval, raw_days } => run_daemon(&db, interval, raw_days),
+        Cmd::Daemon { interval, raw_days } => run_daemon(&db, &cfg, interval, raw_days),
         Cmd::Status => run_status(&db),
-        Cmd::Sensors => run_sensors(),
+        Cmd::Sensors => run_sensors(&cfg),
         Cmd::Report => run_report(&db),
         Cmd::Alert { threshold } => run_alert(&db, threshold),
-        Cmd::Checkup { duration, interval, cmd } => run_checkup(&db, duration, interval, cmd),
+        Cmd::Checkup { duration, interval, cmd } => run_checkup(&db, &cfg, duration, interval, cmd),
         Cmd::Compact { raw_days } => run_compact(&db, raw_days),
     };
 
@@ -112,9 +124,18 @@ fn main() {
     }
 }
 
-fn run_daemon(db: &Path, interval: u64, raw_days: u64) -> Result<(), Box<dyn std::error::Error>> {
+fn run_daemon(
+    db: &Path,
+    cfg: &imonitor_core::config::Config,
+    interval: u64,
+    raw_days: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
     let interval = interval.max(5);
     let mut coll = collector::Collector::discover()?;
+    let n_over = coll.apply_overrides(cfg);
+    if n_over > 0 {
+        tracing::info!(overrides = n_over, "configuration appliquée");
+    }
     let store = Store::open(db)?;
     let ids = store.register(coll.defs())?;
 
@@ -198,8 +219,12 @@ fn run_status(db: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn run_sensors() -> Result<(), Box<dyn std::error::Error>> {
-    let coll = collector::Collector::discover()?;
+fn run_sensors(cfg: &imonitor_core::config::Config) -> Result<(), Box<dyn std::error::Error>> {
+    let mut coll = collector::Collector::discover()?;
+    let n_over = coll.apply_overrides(cfg);
+    if n_over > 0 {
+        println!("configuration : {n_over} override(s) appliqué(s)");
+    }
     let defs = coll.defs();
     println!("{} capteur(s) découvert(s) :", defs.len());
     for d in defs {
@@ -209,7 +234,7 @@ fn run_sensors() -> Result<(), Box<dyn std::error::Error>> {
             d.chip,
             d.unit,
             d.label,
-            d.role.unwrap_or("-")
+            d.role.as_deref().unwrap_or("-")
         );
     }
     if !defs.iter().any(|d| d.chip == "rapl") {
@@ -321,11 +346,10 @@ fn run_alert(db: &Path, threshold: Option<f64>) -> Result<(), Box<dyn std::error
     }
 }
 
-/// Checkup : charge standardisée, mesure du plateau, comparaison avec le
-/// checkup précédent du même type — le protocole avant/après entretien.
 #[allow(clippy::too_many_arguments)]
 fn run_checkup(
     db: &Path,
+    cfg: &imonitor_core::config::Config,
     duration: u64,
     interval: u64,
     cmd: Option<String>,
@@ -343,6 +367,7 @@ fn run_checkup(
         }
     };
     let mut coll = collector::Collector::discover()?;
+    coll.apply_overrides(cfg);
     let defs = coll.defs().to_vec();
     let ids = store.register(coll.defs())?;
 

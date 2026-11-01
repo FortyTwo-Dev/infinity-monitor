@@ -68,8 +68,9 @@ pub struct SensorDef {
     /// Label lisible (`Tctl`, `edge`, `Composite`...) ou index du fichier.
     pub label: String,
     pub kind: Kind,
-    /// Rôle logique pour l'analyse (`cpu_tctl`, `gpu_edge`...), si reconnu.
-    pub role: Option<&'static str>,
+    /// Rôle logique pour l'analyse (`cpu_tctl`, `gpu_edge`...), si reconnu,
+    /// ou défini via le fichier de configuration.
+    pub role: Option<String>,
     /// Chemin sysfs brut à lire.
     #[serde(skip)]
     pub path: PathBuf,
@@ -106,7 +107,7 @@ impl Collector {
             match name.as_str() {
                 "k10temp" | "zenpower" | "coretemp" => {
                     for (idx, path, label) in enumerate_inputs(&hwm, "temp", "_input") {
-                        let role = temp_role(&name, &label);
+                        let role = temp_role(&name, &label).map(|r| r.to_string());
                         defs.push(SensorDef {
                             chip: name.clone(),
                             unit: unit.clone(),
@@ -120,7 +121,7 @@ impl Collector {
                 }
                 "amdgpu" | "radeon" | "nouveau" => {
                     for (_idx, path, label) in enumerate_inputs(&hwm, "temp", "_input") {
-                        let role = temp_role(&name, &label);
+                        let role = temp_role(&name, &label).map(|r| r.to_string());
                         defs.push(SensorDef {
                             chip: name.clone(),
                             unit: unit.clone(),
@@ -136,18 +137,14 @@ impl Collector {
                             unit: unit.clone(),
                             label,
                             kind: Kind::Power,
-                            role: Some("gpu_power"),
+                            role: Some("gpu_power".into()),
                             path,
                         });
                     }
                     for (idx, path, label) in enumerate_inputs(&hwm, "fan", "_input") {
                         // Les fans amdgpu n'ont pas de `_label` : le premier
                         // fan (index 1) reçoit le rôle `gpu_fan`.
-                        let role = if idx == "1" {
-                            Some("gpu_fan")
-                        } else {
-                            None
-                        };
+                        let role = (idx == "1").then(|| "gpu_fan".to_string());
                         defs.push(SensorDef {
                             chip: name.clone(),
                             unit: unit.clone(),
@@ -165,7 +162,7 @@ impl Collector {
                             unit: unit.clone(),
                             label,
                             kind: Kind::Temp,
-                            role: Some("nvme_temp"),
+                            role: Some("nvme_temp".into()),
                             path,
                         });
                     }
@@ -178,7 +175,7 @@ impl Collector {
                         continue;
                     }
                     for (_idx, path, label) in enumerate_inputs(&hwm, "temp", "_input") {
-                        let role = generic_temp_role(&label);
+                        let role = generic_temp_role(&label).map(|r| r.to_string());
                         defs.push(SensorDef {
                             chip: name.clone(),
                             unit: unit.clone(),
@@ -189,7 +186,7 @@ impl Collector {
                         });
                     }
                     for (_idx, path, label) in enumerate_inputs(&hwm, "fan", "_input") {
-                        let role = generic_fan_role(&label);
+                        let role = generic_fan_role(&label).map(|r| r.to_string());
                         defs.push(SensorDef {
                             chip: name.clone(),
                             unit: unit.clone(),
@@ -209,7 +206,7 @@ impl Collector {
             unit: "proc".into(),
             label: "load1".into(),
             kind: Kind::Load,
-            role: Some("load1"),
+            role: Some("load1".into()),
             path: PathBuf::from("/proc/loadavg"),
         });
 
@@ -220,7 +217,7 @@ impl Collector {
                 unit: "intel-rapl:0".into(),
                 label: "package-0".into(),
                 kind: Kind::Power,
-                role: Some("cpu_power"),
+                role: Some("cpu_power".into()),
                 path,
             });
             defs.len() - 1
@@ -235,6 +232,14 @@ impl Collector {
 
     pub fn defs(&self) -> &[SensorDef] {
         &self.defs
+    }
+
+    /// Applique les overrides du fichier de configuration (rôles
+    /// personnalisés, capteurs ignorés), puis recalcule l'index RAPL.
+    pub fn apply_overrides(&mut self, cfg: &crate::config::Config) -> usize {
+        let n = cfg.apply(&mut self.defs);
+        self.rapl_idx = self.defs.iter().position(|d| d.chip == "rapl");
+        n
     }
 
     /// Lit tous les capteurs. Renvoie les valeurs converties en unités SI
@@ -468,7 +473,7 @@ mod tests {
             unit: "proc".into(),
             label: "load1".into(),
             kind: Kind::Load,
-            role: Some("load1"),
+            role: Some("load1".into()),
             path: PathBuf::from("/proc/loadavg"),
         };
         let v = read_value(&l).expect("loadavg doit être lisible");

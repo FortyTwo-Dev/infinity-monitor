@@ -1,0 +1,66 @@
+# Exemple de configuration imonitor pour ASUS ROG STRIX B550-F + AIO.
+# Emplacement conseillé : /etc/imonitor.toml (lisible par le daemon système).
+#
+# fan6 (4205 RPM) = pompe de l'AIO sur le header CPU_FAN/w_pump.
+
+[[sensor]]
+chip = "nct6798"
+label = "6"
+role = "pump"
+
+[[sensor]]
+chip = "nct6798"
+label = "TSI0_TEMP"
+role = "board_cpu_temp"
+
+# Broches thermiques non connectées sur cette carte : valeurs aberrantes
+# (AUXTIN2 affichait -62°C, AUXTIN0 +95°C). À adapter selon ta machine.
+[[sensor]]
+chip = "nct6798"
+label = "AUXTIN0"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "AUXTIN1"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "AUXTIN2"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "AUXTIN3"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "AUXTIN4"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "PECI Agent 0 Calibration"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "PCH_CHIP_CPU_MAX_TEMP"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "PCH_CHIP_TEMP"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "PCH_CPU_TEMP"
+ignore = true
+
+[[sensor]]
+chip = "nct6798"
+label = "PCH_MCH_TEMP"
+ignore = true

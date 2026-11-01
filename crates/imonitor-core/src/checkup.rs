@@ -192,7 +192,7 @@ pub fn run(
             chip: d.chip.clone(),
             label: d.label.clone(),
             kind: d.kind.as_str().to_string(),
-            role: d.role.map(|r| r.to_string()),
+            role: d.role.clone(),
             avg_plateau: plateau.iter().sum::<f64>() / plateau.len().max(1) as f64,
             max: all.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
             end,
@@ -236,13 +236,13 @@ mod tests {
         p
     }
 
-    fn def(unit: &str, label: &str, kind: Kind, role: Option<&'static str>) -> crate::collector::SensorDef {
+    fn def(unit: &str, label: &str, kind: Kind, role: Option<&str>) -> crate::collector::SensorDef {
         crate::collector::SensorDef {
             chip: "test".into(),
             unit: unit.into(),
             label: label.into(),
             kind,
-            role,
+            role: role.map(String::from),
             path: PathBuf::from("/dev/null"),
         }
     }

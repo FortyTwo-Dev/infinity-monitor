@@ -324,7 +324,7 @@ mod tests {
             unit: "t0".into(),
             label: "Tctl".into(),
             kind: Kind::Temp,
-            role: Some("cpu_tctl"),
+            role: Some("cpu_tctl".into()),
             path: PathBuf::from("/dev/null"),
         }
     }

@@ -385,13 +385,13 @@ mod tests {
     use crate::storage::Store;
     use std::path::PathBuf;
 
-    fn def(unit: &str, label: &str, kind: Kind, role: Option<&'static str>) -> SensorDef {
+    fn def(unit: &str, label: &str, kind: Kind, role: Option<&str>) -> SensorDef {
         SensorDef {
             chip: "test".into(),
             unit: unit.into(),
             label: label.into(),
             kind,
-            role,
+            role: role.map(String::from),
             path: PathBuf::from("/dev/null"),
         }
     }

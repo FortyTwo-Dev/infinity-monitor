@@ -79,6 +79,31 @@ sudo systemctl enable --now imonitor
 sudo usermod -aG imonitor $USER   # puis reconnexion
 ```
 
+## Configuration (rôles personnalisés, capteurs ignorés)
+
+Le collector devine les rôles automatiquement, mais pas tout : sur un
+Super-IO (nct6798...), les ventilateurs n'ont pas de libellé (« fan 6 »
+peut être une pomme d'AIO ou un ventilateur boîtier), et certaines broches
+thermiques sont non connectées (valeurs aberrantes).
+
+Fichier `/etc/imonitor.toml` (ou `~/.config/imonitor/imonitor.toml`) :
+
+```toml
+[[sensor]]
+chip = "nct6798"
+label = "6"            # le fan 6 : la pompe de l'AIO
+role = "pump"
+
+[[sensor]]
+chip = "nct6798"
+label = "AUXTIN2"      # broche non connectée : -62°C de bruit
+ignore = true
+```
+
+Un exemple complet pour ASUS ROG STRIX B550-F + AIO est fourni dans
+`docs/imonitor.toml.exemple`. Pour le daemon système, seul
+`/etc/imonitor.toml` est accessible. Vérification : `imonitor sensors`.
+
 ## Mesure de la puissance CPU
 
 Deux sources selon le matériel :
