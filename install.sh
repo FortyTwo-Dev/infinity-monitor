@@ -51,6 +51,11 @@ fi
 
 echo "== service systemd =="
 install -Dm644 systemd/imonitor.service /etc/systemd/system/imonitor.service
+# La config doit être lisible par le daemon (utilisateur imonitor) : un
+# fichier créé par umask restrictif (0600 root) la rendrait invisible.
+if [[ -f /etc/imonitor.toml ]]; then
+  chmod 644 /etc/imonitor.toml
+fi
 systemctl daemon-reload
 systemctl enable imonitor
 systemctl restart imonitor
