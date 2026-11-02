@@ -1,6 +1,9 @@
 [Unit]
 Description=imonitor - surveillance thermique longue durée
-After=multi-user.target
+# Pas de After=multi-user.target ici : ce service est *voulu par*
+# multi-user.target (WantedBy ci-dessous), l'y placer en After créerait
+# une boucle d'ordonnancement avec imonitor-serve (After=imonitor.service),
+# et systemd abandonnerait alors son démarrage à chaque boot.
 
 [Service]
 # Utilisateur système dédié, créé par systemd/sysusers.d/imonitor.conf.
