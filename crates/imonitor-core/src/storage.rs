@@ -324,12 +324,15 @@ impl Store {
         // « dernier mois complet » du rapport ne serait jamais complet.
         crate::analysis::update_monthly(self, now)?;
 
-        // Purge des agrégats existants de la fenêtre pour rester idempotent.
-        self.conn
-            .execute("DELETE FROM hourly WHERE hour_ts < ?1", params![cutoff])?;
-
-        let aggregated = self.conn.execute(
-            "INSERT INTO hourly (sensor_id, hour_ts, vmin, vavg, vmax, n)
+        // Agrège le brut sur le point d'être purgé dans le palier 1.
+        // Pas de DELETE sur `hourly` : l'historique horaire est conservé
+        // indéfiniment. INSERT OR REPLACE suffit à l'idempotence — cutoff
+        // étant aligné sur l'heure, chaque heure est agrégée en entier, puis
+        // son brut est purgé dans la même transaction. Un second compactage
+        // au même cutoff ne trouve plus de brut et laisse l'historique intact.
+        let tx = self.conn.unchecked_transaction()?;
+        let aggregated = tx.execute(
+            "INSERT OR REPLACE INTO hourly (sensor_id, hour_ts, vmin, vavg, vmax, n)
              SELECT sensor_id, (ts / 3600) * 3600,
                     MIN(value), AVG(value), MAX(value), COUNT(*)
              FROM samples
@@ -337,10 +340,8 @@ impl Store {
              GROUP BY sensor_id, (ts / 3600) * 3600",
             params![cutoff],
         )?;
-
-        let deleted = self
-            .conn
-            .execute("DELETE FROM samples WHERE ts < ?1", params![cutoff])?;
+        let deleted = tx.execute("DELETE FROM samples WHERE ts < ?1", params![cutoff])?;
+        tx.commit()?;
 
         self.conn
             .execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -421,9 +422,65 @@ mod tests {
             .unwrap();
         assert_eq!(hours, 2);
 
-        // Idempotent : un second compactage ne change rien.
+        // Idempotent : un second compactage ne change rien, et surtout ne
+        // doit pas effacer les agrégats horaires déjà écrits.
         let stats2 = store.compact(0, base + 7200).unwrap();
         assert_eq!(stats2.deleted_samples, 0);
+        assert_eq!(stats2.aggregated_rows, 0);
+        let hours: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM hourly", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hours, 2, "un second compactage ne doit pas vider hourly");
+    }
+
+    #[test]
+    fn hourly_conserve_historique_entre_compactages() {
+        let db = tmp_db("hourly-history");
+        let store = Store::open(&db).unwrap();
+        let ids = store.register(&[fake_def()]).unwrap();
+
+        let base = 3600 * 1000;
+        let fill_hour = |start: i64, value: f64| {
+            for i in 0..60 {
+                store
+                    .insert_sample(start + i * 60, &[(0, value + i as f64)], &ids)
+                    .unwrap();
+            }
+        };
+
+        // Deux heures complètes, puis compactage : elles passent en palier 1.
+        fill_hour(base, 40.0);
+        fill_hour(base + 3600, 50.0);
+        let s1 = store.compact(0, base + 7200).unwrap();
+        assert_eq!(s1.deleted_samples, 120);
+        assert_eq!(s1.aggregated_rows, 2);
+
+        // Une heure de plus, compactage suivant : l'historique précédent doit
+        // rester et la nouvelle heure s'ajouter.
+        fill_hour(base + 7200, 60.0);
+        let s2 = store.compact(0, base + 10800).unwrap();
+        assert_eq!(s2.deleted_samples, 60);
+        assert_eq!(s2.aggregated_rows, 1);
+
+        let hours: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM hourly", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hours, 3, "les agrégats horaires plus anciens sont conservés");
+
+        let (vmin, vavg, vmax, n): (f64, f64, f64, i64) = store
+            .conn
+            .query_row(
+                "SELECT vmin, vavg, vmax, n FROM hourly WHERE sensor_id = ?1 AND hour_ts = ?2",
+                params![ids[0], base],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(vmin, 40.0);
+        assert_eq!(vmax, 99.0);
+        assert_eq!(n, 60);
+        assert!((vavg - 69.5).abs() < 1e-9);
     }
 
     #[test]

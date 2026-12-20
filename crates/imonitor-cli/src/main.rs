@@ -17,14 +17,28 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-/// Base par défaut : système si root (RAPL lisible), sinon utilisateur.
-fn default_db() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
-    if home == "/root" {
-        PathBuf::from("/var/lib/imonitor/imonitor.db")
-    } else {
-        PathBuf::from(home).join(".local/share/imonitor/imonitor.db")
+const SYSTEM_DB: &str = "/var/lib/imonitor/imonitor.db";
+
+/// Choisit la base par défaut : la base système du service si elle existe et
+/// est lisible (utilisateur membre du groupe `imonitor`), sinon la base
+/// utilisateur. Évite que `imonitor status` lise une base perso vide alors
+/// que le daemon système collecte dans `/var/lib/imonitor`.
+fn choose_default_db(system_accessible: bool, home: Option<&str>) -> PathBuf {
+    let system = PathBuf::from(SYSTEM_DB);
+    if system_accessible {
+        return system;
     }
+    match home {
+        Some(h) if h != "/root" => PathBuf::from(h).join(".local/share/imonitor/imonitor.db"),
+        _ => system,
+    }
+}
+
+fn default_db() -> PathBuf {
+    let system = Path::new(SYSTEM_DB);
+    let accessible = system.exists() && std::fs::File::open(system).is_ok();
+    let home = std::env::var("HOME").ok();
+    choose_default_db(accessible, home.as_deref())
 }
 
 #[derive(Parser)]
@@ -502,5 +516,29 @@ fn bytes_str(b: u64) -> String {
         format!("{:.1} KiB", b as f64 / 1024.0)
     } else {
         format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_par_defaut() {
+        // Base système accessible : prioritaire, même pour un utilisateur non-root.
+        assert_eq!(
+            choose_default_db(true, Some("/home/alice")),
+            PathBuf::from(SYSTEM_DB)
+        );
+        // Sinon repli sur la base utilisateur.
+        assert_eq!(
+            choose_default_db(false, Some("/home/alice")),
+            PathBuf::from("/home/alice/.local/share/imonitor/imonitor.db")
+        );
+        // Root sans base système : chemin système.
+        assert_eq!(
+            choose_default_db(false, Some("/root")),
+            PathBuf::from(SYSTEM_DB)
+        );
     }
 }
